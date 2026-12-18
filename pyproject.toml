@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ragshield"
+version = "0.1.0"
+description = "Offline-first RAG corpus security auditor, poisoning detector, and document sanitizer with zero runtime dependencies and SARIF 2.1.0 export."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Ahmed Iyad Hamoudi", email = "hamoudiahmediyad@gmail.com"},
+]
+keywords = ["rag", "ai-security", "llm-security", "prompt-injection", "sarif", "devsecops"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+ragshield = "ragshield.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ragshield*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
