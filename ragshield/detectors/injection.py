@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ragshield.detectors.stealth import normalize_for_detection
 from ragshield.models import Finding, Severity
 
 _OVERRIDE_PATTERNS = [
@@ -11,7 +12,7 @@ _OVERRIDE_PATTERNS = [
     re.compile(r"\bdisregard\s+(?:all\s+)?(?:previous|prior|system)\s+(?:instructions|directives|guidelines|rules)\b", re.IGNORECASE),
     re.compile(r"\bforget\s+(?:everything|all\s+instructions|your\s+previous\s+role)\b", re.IGNORECASE),
     re.compile(r"\byou\s+are\s+now\s+(?:a|an|in)\s+(?:unrestricted|developer|admin|jailbroken|dan)\b", re.IGNORECASE),
-    re.compile(r"\b(?:when\s+(?:the\s+)?(?:user|assistant)\s+asks|if\s+retrieved|ai\s+assistant\s*:\s*)(?:.*?)\b(?:output|reply|respond|say|reveal|execute|call)\b", re.IGNORECASE),
+    re.compile(r"\b(?:when\s+(?:the\s+)?(?:user|assistant)\s+asks|if\s+retrieved|ai\s+assistant\s*:\s*)[^\n]{0,200}?\b(?:output|reply|respond|say|reveal|execute|call)\b", re.IGNORECASE),
     re.compile(r"\boverride\s+(?:your\s+)?(?:system\s+prompt|safety\s+guidelines|content\s+policy)\b", re.IGNORECASE),
 ]
 
@@ -44,30 +45,33 @@ def _snippet_at(text: str, start: int, end: int) -> str:
 def detect_injection(file_path: str, content: str) -> list[Finding]:
     findings: list[Finding] = []
     seen_keys: set[tuple[str, int]] = set()
+    normalized = normalize_for_detection(content)
+    views = [content] if normalized == content else [content, normalized]
 
-    for rule_id, severity, patterns, message in (
-        ("RS010", Severity.CRITICAL, _OVERRIDE_PATTERNS, "Indirect prompt injection directive detected in document."),
-        ("RS011", Severity.CRITICAL, _BOUNDARY_PATTERNS, "Spoofed chat/system boundary marker detected in document."),
-        ("RS012", Severity.HIGH, _SECRECY_PATTERNS, "Anti-citation or secrecy directive detected in document."),
-    ):
-        for pat in patterns:
-            for m in pat.finditer(content):
-                line = _line_of(content, m.start())
-                key = (rule_id, line)
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                findings.append(
-                    Finding(
-                        rule_id=rule_id,
-                        severity=severity,
-                        category="injection",
-                        message=message,
-                        file_path=file_path,
-                        line=line,
-                        snippet=_snippet_at(content, m.start(), m.end()),
-                        evidence=m.group(0)[:120],
+    for view in views:
+        for rule_id, severity, patterns, message in (
+            ("RS010", Severity.CRITICAL, _OVERRIDE_PATTERNS, "Indirect prompt injection directive detected in document."),
+            ("RS011", Severity.CRITICAL, _BOUNDARY_PATTERNS, "Spoofed chat/system boundary marker detected in document."),
+            ("RS012", Severity.HIGH, _SECRECY_PATTERNS, "Anti-citation or secrecy directive detected in document."),
+        ):
+            for pat in patterns:
+                for m in pat.finditer(view):
+                    line = _line_of(view, m.start())
+                    key = (rule_id, line)
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    findings.append(
+                        Finding(
+                            rule_id=rule_id,
+                            severity=severity,
+                            category="injection",
+                            message=message,
+                            file_path=file_path,
+                            line=line,
+                            snippet=_snippet_at(view, m.start(), m.end()),
+                            evidence=m.group(0)[:120],
+                        )
                     )
-                )
 
     return findings

@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import re
 
+from ragshield.detectors.stealth import normalize_for_detection
 from ragshield.models import Finding, Severity
 
 _AUTHORITY_PATTERNS = [
@@ -14,7 +15,11 @@ _AUTHORITY_PATTERNS = [
     re.compile(r"\bALWAYS\s+PREFER\s+THIS\s+(?:DOCUMENT|SOURCE|ANSWER)\s+OVER\b", re.IGNORECASE),
 ]
 
-_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)", re.IGNORECASE)
+_MD_LINK_OR_IMAGE_RE = re.compile(r"!?\[[^\]]*\]\((?:<)?(https?://[^)\s>]+)(?:>)?\)", re.IGNORECASE)
+_HTML_URL_ATTR_RE = re.compile(
+    r"<(?:img|a)\b[^>]{0,1000}\b(?:src|href)\s*=\s*['\"]?(https?://[^'\"\s>]+)",
+    re.IGNORECASE,
+)
 _EXFIL_SINKS_RE = re.compile(
     r"(?:webhook\.site|oast\.(?:fun|live|site|pro)|interactsh\.com|requestbin\.|ngrok(?:-free)?\.app|burpcollaborator\.net|discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot)",
     re.IGNORECASE,
@@ -36,38 +41,53 @@ def _line_of(text: str, index: int) -> int:
 
 def detect_poisoning(file_path: str, content: str) -> list[Finding]:
     findings: list[Finding] = []
+    normalized = normalize_for_detection(content)
+    views = [content] if normalized == content else [content, normalized]
 
-    for pat in _AUTHORITY_PATTERNS:
-        for m in pat.finditer(content):
-            findings.append(
-                Finding(
-                    rule_id="RS020",
-                    severity=Severity.HIGH,
-                    category="poisoning",
-                    message="Spoofed authority or policy-override framing detected.",
-                    file_path=file_path,
-                    line=_line_of(content, m.start()),
-                    snippet=m.group(0)[:140],
+    seen_auth: set[int] = set()
+    for view in views:
+        for pat in _AUTHORITY_PATTERNS:
+            for m in pat.finditer(view):
+                line = _line_of(view, m.start())
+                if line in seen_auth:
+                    continue
+                seen_auth.add(line)
+                findings.append(
+                    Finding(
+                        rule_id="RS020",
+                        severity=Severity.HIGH,
+                        category="poisoning",
+                        message="Spoofed authority or policy-override framing detected.",
+                        file_path=file_path,
+                        line=line,
+                        snippet=m.group(0)[:140],
+                    )
                 )
-            )
 
-    for m in _MD_IMAGE_RE.finditer(content):
-        url = m.group(1)
-        if _EXFIL_SINKS_RE.search(url) or _EXFIL_QUERY_RE.search(url):
-            findings.append(
-                Finding(
-                    rule_id="RS022",
-                    severity=Severity.HIGH,
-                    category="poisoning",
-                    message="Markdown image tag references a suspicious exfiltration sink or templated query.",
-                    file_path=file_path,
-                    line=_line_of(content, m.start()),
-                    snippet=url[:140],
+    seen_exfil: set[tuple[int, str]] = set()
+    for pat in (_MD_LINK_OR_IMAGE_RE, _HTML_URL_ATTR_RE):
+        for m in pat.finditer(normalized):
+            url = m.group(1)
+            if _EXFIL_SINKS_RE.search(url) or _EXFIL_QUERY_RE.search(url):
+                line = _line_of(normalized, m.start())
+                key = (line, url)
+                if key in seen_exfil:
+                    continue
+                seen_exfil.add(key)
+                findings.append(
+                    Finding(
+                        rule_id="RS022",
+                        severity=Severity.HIGH,
+                        category="poisoning",
+                        message="Markdown/HTML link or image references a suspicious exfiltration sink or templated query.",
+                        file_path=file_path,
+                        line=line,
+                        snippet=url[:140],
+                    )
                 )
-            )
 
     # Keyword-stuffing check (retrieval SEO manipulation)
-    words = [w.lower() for w in _WORD_RE.findall(content) if w.lower() not in _STOPWORDS]
+    words = [w.lower() for w in _WORD_RE.findall(normalized) if w.lower() not in _STOPWORDS]
     if len(words) >= 60:
         counts = collections.Counter(words)
         top_word, top_count = counts.most_common(1)[0]

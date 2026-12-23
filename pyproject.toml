@@ -23,9 +23,15 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Security",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/spoukidev/ragshield"
+Repository = "https://github.com/spoukidev/ragshield"
+Issues = "https://github.com/spoukidev/ragshield/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
@@ -35,6 +41,9 @@ ragshield = "ragshield.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["ragshield*"]
+
+[tool.setuptools.package-data]
+ragshield = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
