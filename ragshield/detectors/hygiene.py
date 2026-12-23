@@ -8,7 +8,7 @@ import re
 from ragshield.models import Finding, Severity
 
 _BASE64_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{120,}={0,2}(?![A-Za-z0-9+/=])")
-_PARAGRAPH_SPLIT_RE = re.compile(r"\n\s*\n")
+_PARAGRAPH_SPLIT_RE = re.compile(r"\r?\n[ \t]*\r?\n")
 
 
 def _line_of(text: str, index: int) -> int:
@@ -36,23 +36,32 @@ def detect_hygiene_per_file(file_path: str, content: str) -> list[Finding]:
     return findings
 
 
+def _iter_paragraphs(content: str) -> list[tuple[int, str]]:
+    """Yield (start_offset, paragraph_text) accurately across LF and CRLF separators."""
+    chunks: list[tuple[int, str]] = []
+    pos = 0
+    for sep in _PARAGRAPH_SPLIT_RE.finditer(content):
+        chunks.append((pos, content[pos:sep.start()]))
+        pos = sep.end()
+    chunks.append((pos, content[pos:]))
+    return chunks
+
+
 def detect_duplicate_chunks(documents: dict[str, str], min_chars: int = 120) -> list[Finding]:
     """Detect identical non-trivial paragraphs repeated across distinct files."""
     seen: dict[str, list[tuple[str, int, str]]] = {}
     for file_path, content in documents.items():
-        offset = 0
-        for para in _PARAGRAPH_SPLIT_RE.split(content):
+        for offset, para in _iter_paragraphs(content):
             norm = " ".join(para.split()).strip()
-            line = _line_of(content, offset)
-            offset += len(para) + 2
             if len(norm) < min_chars:
                 continue
+            line = _line_of(content, offset)
             digest = hashlib.sha256(norm.lower().encode("utf-8")).hexdigest()[:16]
             seen.setdefault(digest, []).append((file_path, line, norm[:120]))
 
     findings: list[Finding] = []
     for digest, locations in seen.items():
-        unique_files = {loc[0] for loc in locations}
+        unique_files = sorted({loc[0] for loc in locations})
         if len(unique_files) >= 3:
             first_file, first_line, snippet = locations[0]
             findings.append(
@@ -64,7 +73,11 @@ def detect_duplicate_chunks(documents: dict[str, str], min_chars: int = 120) -> 
                     file_path=first_file,
                     line=first_line,
                     snippet=snippet,
-                    metadata={"sha256_prefix": digest, "file_count": len(unique_files)},
+                    metadata={
+                        "sha256_prefix": digest,
+                        "file_count": len(unique_files),
+                        "files": unique_files,
+                    },
                 )
             )
     return findings

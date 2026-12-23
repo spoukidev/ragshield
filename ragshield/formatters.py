@@ -3,9 +3,27 @@
 from __future__ import annotations
 
 import json
+import re
+from urllib.parse import quote
 
 from ragshield import __version__
-from ragshield.models import RULE_CATALOG, ScanReport
+from ragshield.models import RULE_CATALOG, ScanReport, Severity
+
+_SECURITY_SEVERITY = {
+    Severity.CRITICAL: "9.5",
+    Severity.HIGH: "7.8",
+    Severity.MEDIUM: "5.3",
+    Severity.LOW: "3.1",
+}
+
+
+def _pascal_id(title: str) -> str:
+    parts = re.findall(r"[A-Za-z0-9]+", title)
+    return "".join(p[:1].upper() + p[1:] for p in parts) or "Rule"
+
+
+def _escape_md_cell(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("|", "\\|").replace("`", "\\`").replace("\r", " ").replace("\n", " ")
 
 
 def format_text(report: ScanReport) -> str:
@@ -53,8 +71,9 @@ def format_markdown(report: ScanReport) -> str:
     lines.append("| Severity | Rule | Location | Message |")
     lines.append("| --- | --- | --- | --- |")
     for f in report.findings:
-        msg = f.message.replace("|", "\\|")
-        lines.append(f"| `{f.severity.value.upper()}` | `{f.rule_id}` | `{f.file_path}:{f.line}` | {msg} |")
+        loc = _escape_md_cell(f"{f.file_path}:{f.line}")
+        msg = _escape_md_cell(f.message)
+        lines.append(f"| `{f.severity.value.upper()}` | `{f.rule_id}` | `{loc}` | {msg} |")
     return "\n".join(lines)
 
 
@@ -64,7 +83,7 @@ def format_sarif(report: ScanReport) -> str:
         rules.append(
             {
                 "id": meta.rule_id,
-                "name": meta.title,
+                "name": _pascal_id(meta.title),
                 "shortDescription": {"text": meta.title},
                 "fullDescription": {"text": meta.description},
                 "defaultConfiguration": {"level": meta.severity.sarif_level},
@@ -72,12 +91,16 @@ def format_sarif(report: ScanReport) -> str:
                     "tags": ["security", "rag", meta.category],
                     "owasp": meta.owasp,
                     "cwe": meta.cwe,
+                    "security-severity": _SECURITY_SEVERITY[meta.severity],
                 },
             }
         )
 
     results = []
     for f in report.findings:
+        region: dict[str, object] = {"startLine": max(1, f.line)}
+        if f.snippet:
+            region["snippet"] = {"text": f.snippet}
         results.append(
             {
                 "ruleId": f.rule_id,
@@ -86,8 +109,8 @@ def format_sarif(report: ScanReport) -> str:
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": f.file_path},
-                            "region": {"startLine": max(1, f.line)},
+                            "artifactLocation": {"uri": quote(f.file_path, safe="/")},
+                            "region": region,
                         }
                     }
                 ],

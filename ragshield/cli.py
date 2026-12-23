@@ -30,9 +30,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         rendered = format_text(report)
 
     if args.output:
-        out_path = Path(args.output)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(rendered + "\n", encoding="utf-8")
+        try:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"Error: failed to write output file: {exc}", file=sys.stderr)
+            return 2
     else:
         print(rendered)
 
@@ -46,12 +50,17 @@ def _cmd_sanitize(args: argparse.Namespace) -> int:
         print(f"Error: path does not exist: {source}", file=sys.stderr)
         return 2
 
-    summary = sanitize_corpus(
-        source,
-        Path(args.output_dir),
-        strip_hidden=not args.no_strip_hidden,
-        redact_secrets=not args.no_redact_secrets,
-    )
+    try:
+        summary = sanitize_corpus(
+            source,
+            Path(args.output_dir),
+            strip_hidden=not args.no_strip_hidden,
+            redact_secrets=not args.no_redact_secrets,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
     print(
         f"Sanitized {summary.files_processed} file(s) -> {args.output_dir} "
         f"(hidden_removed={summary.hidden_items_removed}, secrets_redacted={summary.secrets_redacted})"
@@ -96,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     san_p.add_argument("path", help="Source file or directory.")
     san_p.add_argument("--output-dir", required=True, help="Destination directory for cleaned files.")
     san_p.add_argument("--no-strip-hidden", action="store_true", help="Do not remove hidden Unicode/HTML/CSS content.")
-    san_p.add_argument("--no-redact-secrets", action="store_true", help="Do not redact detected secrets or SSNs.")
+    san_p.add_argument("--no-redact-secrets", action="store_true", help="Do not redact detected secrets or PII.")
     san_p.set_defaults(func=_cmd_sanitize)
 
     rules_p = sub.add_parser("rules", help="List all built-in detection rules.")
